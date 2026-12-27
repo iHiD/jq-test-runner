@@ -48,7 +48,7 @@ run_program_with_replies() {
 }
 
 @test "run-program: a program that has not been built does not run" {
-    run_program_with_replies
+    run "$RUN_SCRIPT" "$PROGRAM_DIR"
 
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"hasn't been built"* ]]
