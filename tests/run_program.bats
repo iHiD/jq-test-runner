@@ -6,6 +6,8 @@ DATA_DIR='tests/data'
 
 setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
+    # bin/run-program.sh sends this line before the program starts.
+    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n'
     REPLIES="$BATS_TEST_TMPDIR/replies"
     RECEIVED="$BATS_TEST_TMPDIR/received"
     PROGRAM_DIR="$BATS_TEST_TMPDIR/program"
@@ -22,6 +24,7 @@ run_program_with_replies() {
         i=0
         while IFS= read -r line <&3; do
             echo "$line" >> "$RECEIVED"
+            [[ "$line" == @* ]] && continue
             printf '%b\n' "${replies[i++]}" >&4
         done
     ) &
@@ -45,7 +48,7 @@ run_program_with_replies() {
 }
 
 @test "run-program: a program that has not been built does not run" {
-    INTEROP_CALLS="$CALLS" INTEROP_REPLIES="$REPLIES" run "$RUN_SCRIPT" "$PROGRAM_DIR"
+    run "$RUN_SCRIPT" "$PROGRAM_DIR"
 
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"hasn't been built"* ]]
@@ -55,7 +58,7 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok ok 'ok\ttrue' ok
 
-    [[ "$(< "$RECEIVED")" == $'move\t4\nturn_left\t5\ncan_move\t6\nmove\t6' ]]
+    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'move\t4\nturn_left\t5\ncan_move\t6\nmove\t6' ]]
     [[ "$status" -eq 0 ]]
     [[ "$output" == $'["DEBUG:","Setting off"]\n"Finished"' ]]
 }
@@ -64,7 +67,7 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok ok 'ok\tfalse'
 
-    [[ "$(< "$RECEIVED")" == $'move\t4\nturn_left\t5\ncan_move\t6' ]]
+    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'move\t4\nturn_left\t5\ncan_move\t6' ]]
     [[ "$status" -eq 0 ]]
 }
 
@@ -73,7 +76,7 @@ run_program_with_replies() {
     run_program_with_replies 'error\thit_a_wall'
 
     [[ "$status" -eq 1 ]]
-    [[ "$(< "$RECEIVED")" == $'move\t4' ]]
+    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'move\t4' ]]
     [[ "$output" == '["DEBUG:","Setting off"]' ]]
 }
 
@@ -82,7 +85,7 @@ run_program_with_replies() {
     run_program_with_replies ok done
 
     [[ "$status" -eq 0 ]]
-    [[ "$(< "$RECEIVED")" == $'move\t4\nturn_left\t5' ]]
+    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'move\t4\nturn_left\t5' ]]
 }
 
 @test "run-program: an error at run time keeps jq's message and exit code" {
@@ -99,5 +102,5 @@ run_program_with_replies() {
     "$BUILD_SCRIPT" "$PROGRAM_DIR"
     run_program_with_replies ok done
 
-    [[ "$(< "$RECEIVED")" == $'move\t0\nturn_left\t0' ]]
+    [[ "$(< "$RECEIVED")" == "$LAUNCHED"$'move\t0\nturn_left\t0' ]]
 }

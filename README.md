@@ -61,6 +61,8 @@ If it doesn't, the script prints jq's own message and exits with jq's exit code.
 A caller that runs one program several times calls `build-program.sh` once and `run-program.sh` each time.
 The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of the two pipes.
 
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+
 A jq program can't open a file, so `run-program.sh` connects the pipes to it:
 
 - The program's input is `INTEROP_REPLIES`, and the program runs with `--null-input --raw-input`.
