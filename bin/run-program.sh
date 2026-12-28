@@ -20,6 +20,12 @@
 #   and each variable as it is bound. It includes program/worlds_trace.jq, so the runner's
 #   program folder is on jq's search path.
 
+# Errors:
+# - relay.awk sends jq's runtime error as @error_raised, with the line that was running.
+# - If the caller stops the program for running too long, this script sends a timeout error
+#   with the line that was running. relay.awk ignores the caller's SIGTERM, so it can write
+#   that line to .build/last_line once jq has gone.
+
 # Output:
 # The program's output and exit code are jq's own.
 
@@ -34,7 +40,7 @@ fi
 program_dir="$(realpath "$1")"
 runner_program_dir="$(realpath "$(dirname "$0")/../program")"
 program="${program_dir}/.build/main.jq"
-features=(tests.results_per_test tests.task_ids programs.stdout)
+features=(tests.results_per_test tests.task_ids programs.stdout programs.structured_errors)
 if [[ -f "${program_dir}/.build/traced.jq" ]]; then
     program="${program_dir}/.build/traced.jq"
     features+=(programs.executed_lines)
@@ -56,11 +62,23 @@ fi
 
 cd "${program_dir}" || exit 1
 
+line_file="${program_dir}/.build/last_line"
+trap 'timed_out=1' TERM
+
 # mawk fills a whole buffer before it reads a line from a pipe, and a call waits for its reply,
 # so -W interactive makes it read each line as it arrives.
 {
     jq --null-input --raw-input -L "${program_dir}" -L "${runner_program_dir}" --from-file "${program}" \
         2>&1 >&4 4>&- < "${INTEROP_REPLIES}" |
-        mawk -W interactive -v calls="${INTEROP_CALLS}" -f "${runner_program_dir}/relay.awk" 4>&-
-    exit "${PIPESTATUS[0]}"
+        (
+            trap '' TERM
+            exec mawk -W interactive -v calls="${INTEROP_CALLS}" -v line_file="${line_file}" \
+                -f "${runner_program_dir}/relay.awk"
+        ) 4>&-
+    status="${PIPESTATUS[0]}"
 } 4>&1
+
+if [[ -n ${timed_out:-} ]]; then
+    printf '@error_raised\ttimeout\t%s\n' "$(< "${line_file}")" >&9
+fi
+exit "${status}"

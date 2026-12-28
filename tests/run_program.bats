@@ -7,7 +7,7 @@ DATA_DIR='tests/data'
 setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     # bin/run-program.sh sends this line before the program starts.
-    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n'
+    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\tprograms.executed_lines\n'
     REPLIES="$BATS_TEST_TMPDIR/replies"
     RECEIVED="$BATS_TEST_TMPDIR/received"
     PROGRAM_DIR="$BATS_TEST_TMPDIR/program"
@@ -29,6 +29,16 @@ run_program_with_replies() {
         done
     ) &
     INTEROP_CALLS="$CALLS" INTEROP_REPLIES="$REPLIES" run "$RUN_SCRIPT" "$PROGRAM_DIR"
+    wait
+}
+
+# Builds the program, and records what the build sends on the calls pipe.
+# The script opens the pipe once for each thing it sends, so this keeps it open between them.
+build_program_with_calls() {
+    cat "$CALLS" > "$RECEIVED" &
+    exec 5<> "$CALLS"
+    INTEROP_CALLS="$CALLS" run "$BUILD_SCRIPT" "$1"
+    exec 5>&-
     wait
 }
 
@@ -152,4 +162,59 @@ calls_received() {
     [[ "$status" -eq 0 ]]
     [[ "$(grep -c '^@line_started' "$RECEIVED")" -eq 10000 ]]
     [[ "$(grep '^@lines_stopped' "$RECEIVED")" == $'@lines_stopped\t5' ]]
+}
+
+@test "build-program: a syntax error is sent with its line and columns" {
+    cp -r "$DATA_DIR/program_syntax_error" "$BATS_TEST_TMPDIR/syntax_error"
+    build_program_with_calls "$BATS_TEST_TMPDIR/syntax_error"
+
+    [[ "$status" -eq 3 ]]
+    [[ "$output" == *"syntax error"*"at <top-level>, line 3"* ]]
+    raw="jq: error: syntax error, unexpected '|' at <top-level>, line 3, column 1:\\n    | \"three\"\\n    ^"
+    [[ "$(sed -n 2p "$RECEIVED")" == $'@error_raised\tsyntax\t3\t\tsyntax error, unexpected \'|\'\tfile\tmain.jq\tstart_column\t1\tend_column\t1\traw\t'"$raw" ]]
+    [[ "$(wc -l < "$RECEIVED")" -eq 2 ]]
+}
+
+@test "build-program: each compile error is sent" {
+    printf 'include "maze";\n\nmove\n| nosuch\n| alsono(1)\n' > "$PROGRAM_DIR/main.jq"
+    build_program_with_calls "$PROGRAM_DIR"
+
+    [[ "$status" -eq 3 ]]
+    [[ "$(sed -n 2p "$RECEIVED" | cut -f 1-11)" == $'@error_raised\tcompile\t4\t\tnosuch/0 is not defined\tfile\tmain.jq\tstart_column\t3\tend_column\t8' ]]
+    [[ "$(sed -n 3p "$RECEIVED" | cut -f 1-5)" == $'@error_raised\tcompile\t5\t\talsono/1 is not defined' ]]
+}
+
+@test "run-program: an error at run time is sent with the line that was running" {
+    printf 'include "maze";\n\nmove\n| {a: 1}\n| .a.b\n' > "$PROGRAM_DIR/main.jq"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies ok
+
+    [[ "$status" -eq 5 ]]
+    [[ "$(grep '^@error_raised' "$RECEIVED")" == $'@error_raised\truntime\t5\t\tCannot index number with string (\"b\")\traw\tjq: error (at <stdin>:1): Cannot index number with string (\"b\")' ]]
+}
+
+@test "run-program: a program stopped for running too long sends a timeout with its line" {
+    printf 'include "maze";\n\nmove\n| repeat(.)\n| empty\n' > "$PROGRAM_DIR/main.jq"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    (
+        exec 3< "$CALLS" 4> "$REPLIES"
+        while IFS= read -r line <&3; do
+            echo "$line" >> "$RECEIVED"
+            [[ "$line" == @* ]] || echo ok >&4
+        done
+    ) &
+    reader=$!
+    # The caller stops the runner's whole process group, so the runner gets a group of its own.
+    set -m
+    INTEROP_CALLS="$CALLS" INTEROP_REPLIES="$REPLIES" "$RUN_SCRIPT" "$PROGRAM_DIR" &
+    runner=$!
+    set +m
+    # The relay holds events until the next call, so the test waits for the call and then a little more.
+    until grep -q '^move' "$RECEIVED" 2> /dev/null; do sleep 0.1; done
+    sleep 0.5
+    kill -TERM -- "-$runner"
+    wait "$runner" || true
+    wait "$reader"
+
+    [[ "$(tail -n 1 "$RECEIVED")" == $'@error_raised\ttimeout\t5' ]]
 }

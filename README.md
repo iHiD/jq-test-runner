@@ -61,7 +61,7 @@ If it doesn't, the script prints jq's own message and exits with jq's exit code.
 A caller that runs one program several times calls `build-program.sh` once and `run-program.sh` each time.
 The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of the two pipes.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.structured_errors` and `programs.executed_lines`, separated by tabs.
 `run-program.sh` leaves out `programs.executed_lines` if the program runs untraced.
 
 A jq program can't open a file, so `run-program.sh` connects the pipes to it:
@@ -99,6 +99,20 @@ If the traced copy doesn't compile, the script leaves it out and the program run
   So `range(3) | move` on one line is three steps, one for each call.
 - After 10,000 lines the relay sends `@lines_stopped` with the line, and drops the line and variable events that follow.
   jq keeps writing them, so a long loop still takes the time that tracing costs.
+
+### Structured errors
+
+- If `main.jq` doesn't compile, `build-program.sh` sends each of jq's errors as `@error_raised`, through `program/compile_errors.jq`.
+  A message that starts with `syntax error` has the kind `syntax`, and any other has the kind `compile`, such as a function that isn't defined.
+  Each error has its line, `file`, `start_column`, `end_column` (from jq's carets) and `raw`.
+  After a syntax error, jq's other errors follow from it, so only the first syntax error is sent.
+  An error with no place in the code, such as a module that isn't found, has no line.
+- jq's runtime error names no line of the program, so `relay.awk` sends it as a `runtime` error with the line that was running, which needs the traced copy.
+  It still reaches stderr, and jq's exit code is unchanged.
+- If the caller stops the program for running too long, `run-program.sh` sends a `timeout` error with the line that was running.
+  The relay ignores the caller's SIGTERM, so it can write that line to `.build/last_line` once jq has gone.
+- jq's errors have no type and no stack, so the type is empty and no frames are sent.
+  A message that the student's own `halt_error` writes isn't in jq's error format, so it stays on stderr.
 
 jq keeps most of a program's state in `.`, the current input, which isn't a variable, so the runner doesn't report it.
 

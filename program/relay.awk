@@ -6,6 +6,10 @@
 # Text before that character, and every other line, is the program's own and goes back to stderr.
 # A text written with jq's `stderr` has no new line of its own, so it is followed by the next call or event.
 #
+# jq's runtime error names no line of the program, so the relay sends it as @error_raised
+# with the line that was running, and passes it on to stderr too.
+# At the end, the relay writes that line to line_file, for a timeout error.
+#
 # The program can run the same line many times, so after 10,000 lines the relay sends
 # @lines_stopped and drops the line and variable events that follow.
 
@@ -15,11 +19,31 @@ BEGIN {
   lines = 0
   stopped = 0
   previous = ""
+  line = ""
+}
+
+function escape(text) {
+  gsub(/\\/, "\\\\", text)
+  gsub(/\t/, "\\t", text)
+  gsub(/\r/, "\\r", text)
+  return text
+}
+
+# jq: error (at <unknown>): Cannot index number with string "b"
+# jq: error (at <unknown>) (not a string): {"x":1}
+function send_error(text,    message) {
+  message = text
+  sub(/^jq: error \(at [^)]*\)/, "", message)
+  sub(/^ \(not a string\)/, "", message)
+  sub(/^: /, "", message)
+  print "@error_raised\truntime\t" line "\t\t" escape(message) "\traw\t" escape(text) > calls
+  fflush(calls)
 }
 
 {
   at = index($0, marker)
   if (!at) {
+    if ($0 ~ /^jq: error \(at [^)]*\)/) send_error($0)
     print > "/dev/stderr"
     previous = ""
     next
@@ -33,6 +57,7 @@ BEGIN {
 
   sent = substr($0, at + 1)
   if (sent ~ /^@line_started\t/) {
+    line = substr(sent, 15)
     # jq marks every pipe stage, so one line can announce itself several times in a row.
     if (sent == previous) next
     previous = sent
@@ -53,4 +78,7 @@ BEGIN {
   if (sent !~ /^@/) fflush(calls)
 }
 
-END { fflush(calls) }
+END {
+  fflush(calls)
+  if (line_file != "") print line > line_file
+}
