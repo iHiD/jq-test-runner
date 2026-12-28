@@ -16,6 +16,9 @@
 # - A line that the program writes to stderr after the character U+001E goes to INTEROP_CALLS,
 #   without that character. Everything else on stderr stays on stderr.
 #   program/relay.awk does this.
+# - The program's stdout joins its stderr, and jq flushes each output with --unbuffered, so the relay
+#   sees prints in order with the calls. It sends each line printed as @stdout_written, with the line
+#   that was running, and passes the text on to stdout.
 # - If bin/build-program.sh wrote a traced copy, that copy runs, and it sends each line as it starts
 #   and each variable as it is bound. It includes program/worlds_trace.jq, so the runner's
 #   program folder is on jq's search path.
@@ -37,7 +40,7 @@ program="${program_dir}/.build/main.jq"
 features=(tests.results_per_test tests.task_ids programs.stdout)
 if [[ -f "${program_dir}/.build/traced.jq" ]]; then
     program="${program_dir}/.build/traced.jq"
-    features+=(programs.executed_lines)
+    features+=(programs.executed_lines programs.stdout_per_line)
 fi
 
 # The program inherits this open end of the calls pipe, so a caller that reads
@@ -58,9 +61,7 @@ cd "${program_dir}" || exit 1
 
 # mawk fills a whole buffer before it reads a line from a pipe, and a call waits for its reply,
 # so -W interactive makes it read each line as it arrives.
-{
-    jq --null-input --raw-input -L "${program_dir}" -L "${runner_program_dir}" --from-file "${program}" \
-        2>&1 >&4 4>&- < "${INTEROP_REPLIES}" |
-        mawk -W interactive -v calls="${INTEROP_CALLS}" -f "${runner_program_dir}/relay.awk" 4>&-
-    exit "${PIPESTATUS[0]}"
-} 4>&1
+jq --unbuffered --null-input --raw-input -L "${program_dir}" -L "${runner_program_dir}" --from-file "${program}" \
+    < "${INTEROP_REPLIES}" 2>&1 |
+    mawk -W interactive -v calls="${INTEROP_CALLS}" -f "${runner_program_dir}/relay.awk"
+exit "${PIPESTATUS[0]}"
