@@ -61,7 +61,8 @@ If it doesn't, the script prints jq's own message and exits with jq's exit code.
 A caller that runs one program several times calls `build-program.sh` once and `run-program.sh` each time.
 The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of the two pipes.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
+`run-program.sh` leaves out `programs.executed_lines` if the program runs untraced.
 
 A jq program can't open a file, so `run-program.sh` connects the pipes to it:
 
@@ -70,6 +71,7 @@ A jq program can't open a file, so `run-program.sh` connects the pipes to it:
 - A line that the program writes to stderr after the character U+001E goes to `INTEROP_CALLS`, without that character.
   jq's `stderr` function writes it.
   Everything else on stderr stays on stderr.
+  `program/relay.awk` reads jq's stderr and does this.
 
 The program's output and exit code are jq's own.
 
@@ -77,6 +79,28 @@ jq gives a function no way to learn the line it was called from.
 So if the folder holds `preprocess.jq`, which belongs to the caller's library, `build-program.sh` runs it as `jq --raw-input --slurp --raw-output -L <program-dir> --from-file preprocess.jq main.jq` and keeps what it prints as the file to run.
 If that file doesn't compile, the student's own file runs.
 The copy in `tests/data/program_maze` rewrites `move` on line 7 into `move_at(7)`, and every line keeps its number.
+
+### Executed lines
+
+After `preprocess.jq`, `build-program.sh` runs `program/trace.jq` over the file to run, and writes a traced copy to `<program-dir>/.build/traced.jq`.
+Every line keeps its number.
+If the traced copy doesn't compile, the script leaves it out and the program runs untraced.
+
+- `trace.jq` puts `__wl(N) |` at the start of each pipe stage, each `then` and `else` branch, each argument after a `;`, and each function body.
+  A comma binds more tightly than a pipe, so an operand of a comma that starts a new line is wrapped in brackets: `move,\nturn_left` becomes `move,\n(__wl(2) | turn_left)`.
+- It puts `__wv(N; "name"; $name) |` after each binding of a `$name`: an `as` pattern, the variable of a `reduce` or `foreach` at the start of each update, and a function's `$` parameters at the start of its body.
+  jq binds each variable once, so each binding is one `@variable_changed`.
+  The value is shown as JSON, cut to 200 characters.
+- `program/worlds_trace.jq` defines both functions.
+  Each writes its event to stderr after U+001E and passes its input through, so the traced copy gives the same output as the student's own.
+  `run-program.sh` puts the runner's `program` folder on jq's search path, so the traced copy can include it.
+- jq runs a pipe stage once for each value that reaches it, so a line can announce itself several times in a row.
+  `relay.awk` sends a line once, and again after a call, a binding or a print.
+  So `range(3) | move` on one line is three steps, one for each call.
+- After 10,000 lines the relay sends `@lines_stopped` with the line, and drops the line and variable events that follow.
+  jq keeps writing them, so a long loop still takes the time that tracing costs.
+
+jq keeps most of a program's state in `.`, the current input, which isn't a variable, so the runner doesn't report it.
 
 `tests/run_program.bats` tests both scripts, with a helper that stands in for the caller.
 
