@@ -13,12 +13,12 @@
 
 # A jq program can't open a file, so this script connects the pipes to it:
 # - The program's input is INTEROP_REPLIES. It reads one reply with `input`.
-# - A line that the program writes to stderr after the character U+001E goes to INTEROP_CALLS,
-#   without that character. Everything else on stderr stays on stderr.
-#   program/relay.awk does this.
-# - The program's stdout joins its stderr, and jq flushes each output with --unbuffered, so the relay
-#   sees prints in order with the calls. It sends each line printed as @stdout_written, with the line
-#   that was running, and passes the text on to stdout.
+# - The program's stdout joins its stderr, and jq flushes each output with --unbuffered, so
+#   program/relay.awk sees prints in order with the calls.
+# - A line that the program writes after the character U+001E goes to INTEROP_CALLS,
+#   without that character.
+# - The relay sends every other line as @stdout_written, with the line that was running, and passes
+#   the text on to stdout. jq's own error messages go to stderr.
 # - If bin/build-program.sh wrote a traced copy, that copy runs, and it sends each line as it starts
 #   and each variable as it is bound. It includes program/worlds_trace.jq, so the runner's
 #   program folder is on jq's search path.
