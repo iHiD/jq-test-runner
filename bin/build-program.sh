@@ -10,6 +10,7 @@
 # Writes the file to run to <program-dir>/.build/main.jq, and a copy that reports each line
 # as it runs to <program-dir>/.build/traced.jq.
 # Prints jq's own message if main.jq doesn't compile, and exits with jq's exit code.
+# It also sends each error to the caller as @error_raised, through program/compile_errors.jq.
 
 # Example:
 # ./bin/build-program.sh path/to/program
@@ -20,7 +21,7 @@ if [[ $# -ne 1 ]]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
 fi
 
 program_dir="$(realpath "$1")"
@@ -35,7 +36,17 @@ compiles() {
     jq -L "${program_dir}" --from-file "$1" < /dev/null > /dev/null
 }
 
-compiles main.jq || exit
+compile_output="$(compiles main.jq 2>&1)"
+compile_status=$?
+if ((compile_status != 0)); then
+    printf '%s\n' "${compile_output}" >&2
+    if [ -n "${INTEROP_CALLS:-}" ]; then
+        printf '%s\n' "${compile_output}" |
+            jq --raw-input --slurp --raw-output --arg dir "${program_dir}" \
+                --from-file "${runner_program_dir}/compile_errors.jq" > "${INTEROP_CALLS}"
+    fi
+    exit "${compile_status}"
+fi
 
 mkdir -p "${build_dir}"
 cp main.jq "${build_dir}/main.jq"
