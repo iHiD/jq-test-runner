@@ -61,8 +61,8 @@ If it doesn't, the script prints jq's own message and exits with jq's exit code.
 A caller that runs one program several times calls `build-program.sh` once and `run-program.sh` each time.
 The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of the two pipes.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.structured_errors` and `programs.executed_lines`, separated by tabs.
-`run-program.sh` leaves out `programs.executed_lines` if the program runs untraced.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.structured_errors`, `programs.executed_lines` and `programs.stdout_per_line`, separated by tabs.
+`run-program.sh` leaves out `programs.executed_lines` and `programs.stdout_per_line` if the program runs untraced.
 
 A jq program can't open a file, so `run-program.sh` connects the pipes to it:
 
@@ -113,6 +113,17 @@ If the traced copy doesn't compile, the script leaves it out and the program run
   The relay ignores the caller's SIGTERM, so it can write that line to `.build/last_line` once jq has gone.
 - jq's errors have no type and no stack, so the type is empty and no frames are sent.
   A message that the student's own `halt_error` writes isn't in jq's error format, so it stays on stderr.
+
+### Stdout per line
+
+`run-program.sh` runs jq with `--unbuffered` and joins its stdout to its stderr, so the relay reads prints, calls and events in the order they happened.
+
+- The relay sends each line that the program printed as `@stdout_written`, with the line that was running, and passes it on to stdout.
+  That covers each value the program outputs, and the texts from `debug` and `stderr`.
+- An output printed over several lines, such as an object, is one event for each line.
+- A text from `stderr` has no new line of its own, so it is sent as it is, ending where the next call or event starts.
+- jq's own error messages go to stderr.
+- After `@lines_stopped`, prints still carry the line that was running, because jq keeps writing the line events.
 
 jq keeps most of a program's state in `.`, the current input, which isn't a variable, so the runner doesn't report it.
 

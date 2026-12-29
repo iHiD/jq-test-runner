@@ -7,7 +7,7 @@ DATA_DIR='tests/data'
 setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     # bin/run-program.sh sends this line before the program starts.
-    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\tprograms.executed_lines\n'
+    LAUNCHED=$'@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\tprograms.executed_lines\tprograms.stdout_per_line\n'
     REPLIES="$BATS_TEST_TMPDIR/replies"
     RECEIVED="$BATS_TEST_TMPDIR/received"
     PROGRAM_DIR="$BATS_TEST_TMPDIR/program"
@@ -42,9 +42,9 @@ build_program_with_calls() {
     wait
 }
 
-# What reached the caller, without the line and variable events.
+# What reached the caller, without the line, variable and stdout events.
 calls_received() {
-    grep -v -e '^@line_started' -e '^@variable_changed' "$RECEIVED"
+    grep -v -e '^@line_started' -e '^@variable_changed' -e '^@stdout_written' "$RECEIVED"
 }
 
 @test "build-program: a program that compiles builds with no output" {
@@ -126,7 +126,7 @@ calls_received() {
     run_program_with_replies ok ok ok 'ok\ttrue' ok
 
     expected=(
-        $'@line_started\t9' $'@line_started\t10'
+        $'@line_started\t9' $'@stdout_written\t9\t["DEBUG:","Setting off"]\\n' $'@line_started\t10'
         $'@variable_changed\t3\tn\t2' $'@line_started\t4' $'@line_started\t5' $'move\t5' $'@line_started\t6'
         $'@variable_changed\t3\tn\t1' $'@line_started\t4' $'@line_started\t5' $'move\t5' $'@line_started\t6'
         $'@variable_changed\t3\tn\t0' $'@line_started\t4'
@@ -217,4 +217,21 @@ calls_received() {
     wait "$reader"
 
     [[ "$(tail -n 1 "$RECEIVED")" == $'@error_raised\ttimeout\t5' ]]
+}
+
+@test "run-program: each print is sent with the line that was running" {
+    printf 'include "maze";\n\n"Setting off" | debug\n| move\n| ("a\\tb" | stderr)\n| turn_left\n| {x: 1}\n' > "$PROGRAM_DIR/main.jq"
+    "$BUILD_SCRIPT" "$PROGRAM_DIR"
+    run_program_with_replies ok ok
+
+    expected=(
+        $'@stdout_written\t3\t["DEBUG:","Setting off"]\\n'
+        $'@stdout_written\t5\ta\\tb'
+        $'@stdout_written\t7\t{\\n'
+        $'@stdout_written\t7\t  "x": 1\\n'
+        $'@stdout_written\t7\t}\\n'
+    )
+    [[ "$(grep '^@stdout_written' "$RECEIVED")" == "$(IFS=$'\n'; echo "${expected[*]}")" ]]
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == $'["DEBUG:","Setting off"]\na\tb{\n  "x": 1\n}' ]]
 }

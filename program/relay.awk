@@ -1,9 +1,11 @@
-# Reads what jq writes to stderr, and sends the program's calls and events to the caller.
+# Reads what jq writes to stdout and stderr, and sends the program's calls and events to the caller.
 # bin/run-program.sh runs it as
-#   jq ... 2>&1 >&4 | mawk -W interactive -v calls=<calls pipe> -f relay.awk
+#   jq --unbuffered ... 2>&1 | mawk -W interactive -v calls=<calls pipe> -f relay.awk
 #
 # A line that holds the character U+001E carries a call or an event after it.
-# Text before that character, and every other line, is the program's own and goes back to stderr.
+# Text before that character, and every other line, is something the program printed: an output,
+# or a text from `debug` or `stderr`. The relay sends it as @stdout_written with the line that was
+# running, and passes it on to stdout. jq's own error messages go to stderr.
 # A text written with jq's `stderr` has no new line of its own, so it is followed by the next call or event.
 #
 # jq's runtime error names no line of the program, so the relay sends it as @error_raised
@@ -40,20 +42,25 @@ function send_error(text,    message) {
   fflush(calls)
 }
 
+# end is "\\n" for a whole line, and empty for a text that the next event follows.
+function printed(text, end) {
+  print "@stdout_written\t" line "\t" escape(text) end > calls
+  printf "%s%s", text, (end == "" ? "" : "\n")
+  previous = ""
+}
+
 {
   at = index($0, marker)
   if (!at) {
-    if ($0 ~ /^jq: error \(at [^)]*\)/) send_error($0)
-    print > "/dev/stderr"
-    previous = ""
+    if ($0 ~ /^jq: error/) {
+      if ($0 ~ /^jq: error \(at [^)]*\)/) send_error($0)
+      print > "/dev/stderr"
+    } else printed($0, "\\n")
     next
   }
 
   text = substr($0, 1, at - 1)
-  if (text != "") {
-    printf "%s", text > "/dev/stderr"
-    previous = ""
-  }
+  if (text != "") printed(text, "")
 
   sent = substr($0, at + 1)
   if (sent ~ /^@line_started\t/) {
